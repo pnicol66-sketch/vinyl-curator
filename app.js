@@ -2,7 +2,7 @@
 
 /* Build stamp — rewritten by bump-version.ps1 (and the pre-commit hook) so it
    always matches the service worker's cache name. Shown in Settings. */
-const APP_VERSION = '20261113-123328';
+const APP_VERSION = '20261115-212255';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -86,6 +86,39 @@ function lpSideDefs(n) {
     out.push({ id: `s${s}matrix`, tok, name: `Side ${s} Matrix/Runout`, fname: `Side ${s} Matrix Runout`, type: 'matrix', disc: n, lp: n, side: s });
   return out;
 }
+/* A DOUBLE LP IN A BOX (owner, 2026-11-15: "lp's in a box set can be 2 lps with
+   gatefold so that needs to be incorporated. LP7 in The Original Mono
+   Recordings is a double"; decided the same day: "Mark disc 2"). Each disc
+   keeps its own LP slot and its files, so nothing is renamed. A later disc of
+   one album is marked on album.discOf, slot -> the slot of that album's first
+   disc ({"9": 8}). A slot continues only the album of the slot right before
+   it, so an album's discs are consecutive slots. A later disc has no jacket
+   entry of its own (it shares its first disc's), and the first disc of an
+   album of two or more discs gains an optional photo of the gatefold's inside. */
+function lpGatefoldDef(n) {
+  return { id: `lp${n}gatefold`, tok: `LP${n}`, name: 'Gatefold Inside', type: 'cover', disc: n, lp: n, opt: true };
+}
+// The slot of the first disc of slot k's album: k itself for an album of one LP.
+function boxFirst(al, k) {
+  const m = al && al.box && al.discOf;
+  if (!m || k < 2) return k;
+  const before = boxFirst(al, k - 1);
+  return Number(m[k]) === before ? before : k;
+}
+// How many discs the album whose first disc is slot j has, within the box's LP count.
+function boxAlbumDiscs(al, j) {
+  const n = Math.max(1, Number(al && al.discs) || 1);
+  let c = 1;
+  while (j + c <= n && boxFirst(al, j + c) === j) c++;
+  return c;
+}
+// album.discOf as album.json carries it: only the slots that continue an
+// album, within the LP count; null when there are none.
+function boxDiscOf(al) {
+  const n = Math.max(1, Number(al && al.discs) || 1), out = {};
+  for (let k = 2; k <= n; k++) { const j = boxFirst(al, k); if (j < k) out[k] = j; }
+  return Object.keys(out).length ? out : null;
+}
 // The checklist entries an album has, in the order the checklist shows them.
 // An album that is not a box set has exactly the entries it always had.
 function albumShots(al) {
@@ -93,7 +126,10 @@ function albumShots(al) {
   if (!(al && al.box)) return SHOTS.filter(d => d.disc <= n);
   const out = SHOTS.filter(d => BOX_IDS.includes(d.id)).map(d => Object.assign({}, d, { lp: 0, show: BOX_SHOW[d.id] || d.name }));
   for (let k = 1; k <= n; k++) {
-    out.push(lpJacketDef(k));
+    if (boxFirst(al, k) === k) {   // a later disc of an album shares its first disc's jacket
+      out.push(lpJacketDef(k));
+      if (boxAlbumDiscs(al, k) > 1) out.push(lpGatefoldDef(k));
+    }
     if (k <= 2) out.push(...SHOTS.filter(d => d.disc === k && !BOX_IDS.includes(d.id)).map(d => Object.assign({}, d, { lp: k })));
     else out.push(...lpSideDefs(k));
   }
@@ -107,6 +143,8 @@ function shotDef(id) {
   if (d) return d;
   let m = /^lp(\d+)jacket$/.exec(base);
   if (m && Number(m[1]) >= 1) return lpJacketDef(Number(m[1]));
+  m = /^lp(\d+)gatefold$/.exec(base);
+  if (m && Number(m[1]) >= 1) return lpGatefoldDef(Number(m[1]));
   m = /^s(\d+)(label|vinyl|grade|matrix)$/.exec(base);
   if (m && Number(m[1]) >= 5) return lpSideDefs(Math.ceil(Number(m[1]) / 2)).find(x => x.id === base) || null;
   return null;
@@ -117,7 +155,11 @@ function shotLabel(def) { return `${shotTag(def)} ${def.show || def.name}`; }
 // "1 disc", "2 discs", "Box set · 9 LPs" - the home card and the folder question.
 function albumKind(al) {
   const n = Math.max(1, Number(al && al.discs) || 1);
-  if (al && al.box) return `Box set · ${n} LP${n === 1 ? '' : 's'}`;
+  if (al && al.box) {
+    let albums = 0;
+    for (let k = 1; k <= n; k++) if (boxFirst(al, k) === k) albums++;
+    return `Box set · ${n} LP${n === 1 ? '' : 's'}` + (albums < n ? ` · ${albums} album${albums === 1 ? '' : 's'}` : '');
+  }
   return n === 2 ? '2 discs' : '1 disc';
 }
 
@@ -416,11 +458,14 @@ async function renderShotList() {
       const head = document.createElement('div');
       head.className = 'lphead';
       head.dataset.lp = String(k);
+      // a double LP's discs: "disc 1 of 2" on its first, "disc 2 of LP 8" on the next
+      const first = boxFirst(curAlbum, k), discsOf = boxAlbumDiscs(curAlbum, first);
+      const whose = first < k ? `· disc ${k - first + 1} of LP ${first} ` : discsOf > 1 ? `· disc 1 of ${discsOf} ` : '';
       const fold = document.createElement('button');
       fold.className = 'lpfold';
       fold.innerHTML =
         `<span class="lpchev">${open ? '▾' : '▸'}</span>` +
-        `<span class="shotname">LP ${k} <em>· sides ${2 * k - 1}–${2 * k} · ${n}/${defs.length}</em></span>` +
+        `<span class="shotname">LP ${k} <em>${whose}· sides ${2 * k - 1}–${2 * k} · ${n}/${defs.length}</em></span>` +
         `<span class="shotstate ${complete ? 'done' : ''}">${complete ? '✓' : ''}</span>`;
       fold.onclick = () => { lpOpen[key] = !open; renderShotList(); };
       head.appendChild(fold);
@@ -434,8 +479,26 @@ async function renderShotList() {
       }
       list.appendChild(head);
       if (open) for (const def of defs) list.appendChild(shotRow(def));
+      // A disc photographed as an LP of its own is marked here as the next
+      // disc of the album before it, and back - never in the middle of an
+      // album, so no album is split or merged with another.
+      const followed = k < lps && boxFirst(curAlbum, k + 1) === first;
+      if (open && k >= 2 && !followed) {
+        let row = null;
+        if (first === k) {
+          const to = boxFirst(curAlbum, k - 1);
+          row = actRow('markdisc', '⧉', `This is disc ${boxAlbumDiscs(curAlbum, to) + 1} of LP ${to}`, `a double LP: it shares LP ${to}’s jacket`, () => markBoxDisc(k));
+        } else {
+          row = actRow('unmarkdisc', '−', `Not disc ${k - first + 1} of LP ${first}`, 'an LP of its own again', () => unmarkBoxDisc(k));
+        }
+        row.dataset.lp = String(k);
+        list.appendChild(row);
+      }
     }
     list.appendChild(actRow('addlp', '＋', 'Add another LP', `LP ${lps + 1} · sides ${2 * lps + 1}–${2 * lps + 2}`, () => addBoxLp()));
+    const lastFirst = boxFirst(curAlbum, lps);
+    list.appendChild(actRow('adddisc', '＋', `Add disc ${boxAlbumDiscs(curAlbum, lastFirst) + 1} of LP ${lastFirst}`,
+      `a double LP · LP ${lps + 1} · sides ${2 * lps + 1}–${2 * lps + 2}`, () => addBoxLp(lastFirst)));
     list.appendChild(actRow('notbox', '−', 'Not a box set', lps >= 2 ? 'a 2-disc set again' : 'a single disc again', () => setBox(false)));
   }
   // per-album personal note (private) — its own row at the very end
@@ -511,14 +574,57 @@ function heldText(shots) {
 }
 // A box set's LPs are added one at a time, after the last: the new LP's
 // entries appear in place and nothing taken is touched.
-async function addBoxLp() {
+// "Add disc 2 of LP 8" passes the album's first disc: the new LP is that
+// album's next disc, with no jacket entry of its own.
+async function addBoxLp(of) {
   if (!curAlbum || !curAlbum.box) return;
   const n = Math.max(1, Number(curAlbum.discs) || 1) + 1;
   if (n > BOX_MAX_LPS) return toast(`A box set here holds up to ${BOX_MAX_LPS} LPs`);
+  const disc = of ? boxAlbumDiscs(curAlbum, of) + 1 : 0;   // counted before the LP is added
+  if (of) curAlbum.discOf = Object.assign({}, curAlbum.discOf || {}, { [n]: of });
   curAlbum.discs = n;   // one more LP
   await dbPut('albums', curAlbum);
-  toast(`LP ${n} added — sides ${2 * n - 1}–${2 * n}`);
-  focusShotId = `lp${n}jacket`;   // the list opens on the new LP
+  toast(of ? `LP ${n} added — disc ${disc} of LP ${of}, sides ${2 * n - 1}–${2 * n}` : `LP ${n} added — sides ${2 * n - 1}–${2 * n}`);
+  focusShotId = of ? `s${2 * n - 1}label` : `lp${n}jacket`;   // the list opens on the new LP
+  renderShotList();
+}
+// A disc photographed as an LP of its own, marked afterwards as the next disc
+// of the album before it (The Original Mono Recordings, uploaded 2026-11-15:
+// Blonde on Blonde as LP 8 and LP 9). Nothing is renamed; only its jacket
+// entry goes, asked about first when it holds anything.
+async function markBoxDisc(k) {
+  if (!curAlbum || !curAlbum.box || k < 2) return;
+  const to = boxFirst(curAlbum, k - 1), dn = boxAlbumDiscs(curAlbum, to) + 1;
+  const ids = [`lp${k}jacket`, `lp${k}gatefold`];
+  const gone = (await shotsFor(curAlbum.id)).filter(s => ids.includes(s.shotId));
+  const what = heldText(gone);
+  if (what) {
+    const kept = curAlbum.driveFolderId ? ' Its file already in the album’s Drive folder stays there — this app never deletes a Drive file.' : '';
+    if (!confirm(`Disc ${dn} of LP ${to} shares LP ${to}’s jacket, so LP ${k}’s jacket entry goes. It holds ${what}. Remove it?${kept}`)) return;
+  }
+  for (const s of gone) await dbDel('shots', [curAlbum.id, s.shotId]);
+  curAlbum.discOf = Object.assign({}, curAlbum.discOf || {}, { [k]: to });
+  await dbPut('albums', curAlbum);
+  toast(`LP ${k} is disc ${dn} of LP ${to}`);
+  renderShotList();
+}
+// ...and back: an LP of its own again - the last disc of its album only, so no
+// album is split in two. Its jacket entry returns, empty; an album left with
+// one disc loses its gatefold entry, asked about first when that holds anything.
+async function unmarkBoxDisc(k) {
+  if (!curAlbum || !curAlbum.box) return;
+  const j = boxFirst(curAlbum, k), n = Math.max(1, Number(curAlbum.discs) || 1);
+  if (j === k) return;
+  if (k < n && boxFirst(curAlbum, k + 1) === j) return toast(`LP ${k + 1} is a later disc of LP ${j} — undo that first.`, 4000);
+  const gone = boxAlbumDiscs(curAlbum, j) === 2 ? (await shotsFor(curAlbum.id)).filter(s => s.shotId === `lp${j}gatefold`) : [];
+  const what = heldText(gone);
+  if (what && !confirm(`LP ${j} is left with one disc, so its gatefold entry goes. It holds ${what}. Remove it?`)) return;
+  for (const s of gone) await dbDel('shots', [curAlbum.id, s.shotId]);
+  const m = Object.assign({}, curAlbum.discOf || {});
+  delete m[k];
+  if (Object.keys(m).length) curAlbum.discOf = m; else delete curAlbum.discOf;
+  await dbPut('albums', curAlbum);
+  toast(`LP ${k} is an LP of its own again`);
   renderShotList();
 }
 // Only the LAST LP is removed, so no later LP is renumbered and no file goes
@@ -530,6 +636,8 @@ async function removeBoxLp() {
   const n = Math.max(1, Number(curAlbum.discs) || 1);
   if (n < 2) return;
   const ids = albumShots(curAlbum).filter(d => d.lp === n).map(d => d.id);
+  const first = boxFirst(curAlbum, n);
+  if (first < n && boxAlbumDiscs(curAlbum, first) === 2) ids.push(`lp${first}gatefold`);   // its album is left with one disc
   const gone = (await shotsFor(curAlbum.id)).filter(s => ids.includes(String(s.shotId).replace(/_p\d+$/, '')));
   const what = heldText(gone);
   if (what) {
@@ -542,6 +650,11 @@ async function removeBoxLp() {
   for (const id of ids) if (id in notes) { delete notes[id]; noteGone = true; }
   if (noteGone) curAlbum.gradeNotes = notes;
   delete lpOpen[curAlbum.id + ':' + n];
+  if (curAlbum.discOf) {
+    const m = Object.assign({}, curAlbum.discOf);
+    delete m[n];
+    if (Object.keys(m).length) curAlbum.discOf = m; else delete curAlbum.discOf;
+  }
   curAlbum.discs = n - 1;
   await dbPut('albums', curAlbum);
   toast(`LP ${n} removed`);
@@ -555,6 +668,8 @@ async function removeBoxLp() {
 async function setBox(on) {
   if (!curAlbum || !!curAlbum.box === on) return;
   if (on) {
+    // asked first (owner, 2026-11-15: "Yes, confirm first" - Inner Urge had been made a box of one LP by a tap)
+    if (!confirm('Make this a box set? Its LPs are then added one at a time; what is taken stays, sides 1–4 as LP 1 and LP 2.')) return;
     curAlbum.box = true;
     curAlbum.discs = Math.max(1, Number(curAlbum.discs) || 1);
     await dbPut('albums', curAlbum);
@@ -576,6 +691,7 @@ async function setBox(on) {
   if (!confirm(q)) return;
   for (const s of boxOnly) await dbDel('shots', [curAlbum.id, s.shotId]);
   delete curAlbum.box;
+  delete curAlbum.discOf;
   curAlbum.discs = Math.min(lps, 2);
   await dbPut('albums', curAlbum);
   toast(`Not a box set — ${to}`);
@@ -3479,6 +3595,7 @@ async function writeAlbumManifest(folder, album) {
     title: album.title,
     discs: album.discs || 1,
     ...(album.box ? { box: true } : {}),   // a box set: discs is its count of LPs
+    ...(album.box && boxDiscOf(album) ? { discOf: boxDiscOf(album) } : {}),   // a double LP's later discs: slot -> its album's first disc
     personalNote: (album.personalNote || '').trim(),
     upc: (album.upc || '').trim(),
     gradeNotes: gradeNotesManifest(album),
@@ -4422,6 +4539,10 @@ function reimportJobs(files) {
         if (isImg && n >= 1) jobs.push({ kind: 'photo', def: lpJacketDef(n), file });
         continue;
       }
+      if (rest === 'Gatefold Inside') {
+        if (isImg && n >= 1) jobs.push({ kind: 'photo', def: lpGatefoldDef(n), file });
+        continue;
+      }
       if (n < 3) continue;   // LP 1 and LP 2 are named by their shot numbers
       const defs = lpSideDefs(n);
       const ofSide = (s, what) => (Number(s) === 2 * n - 1 || Number(s) === 2 * n) ? defs.find(d => d.id === `s${Number(s)}${what}`) : null;
@@ -4464,7 +4585,12 @@ function reimportShape(jobs, manifest) {
   const box = !!(manifest && manifest.box === true) || jobs.some(j => j.def.tok);
   if (!box) return { discs: jobs.some(j => j.def.disc === 2) ? 2 : 1 };
   const said = Number(manifest && manifest.discs) || 0;
-  return { box: true, discs: Math.min(BOX_MAX_LPS, Math.max(1, said, ...jobs.map(j => j.def.disc || 1))) };
+  const shape = { box: true, discs: Math.min(BOX_MAX_LPS, Math.max(1, said, ...jobs.map(j => j.def.disc || 1))) };
+  // a double LP's later discs come back marked as they went up (album.json's discOf)
+  const m = manifest && manifest.discOf;
+  const of = m && typeof m === 'object' ? boxDiscOf({ box: true, discs: shape.discs, discOf: m }) : null;
+  if (of) shape.discOf = of;
+  return shape;
 }
 
 async function reimportAlbum(f) {
@@ -4510,6 +4636,7 @@ async function reimportAlbum(f) {
       artist, title,
       discs: shape.discs,
       ...(shape.box ? { box: true } : {}),
+      ...(shape.discOf ? { discOf: shape.discOf } : {}),
       created: Date.now(),
       upc: upcCheck(manifest && manifest.upc) || '',
       personalNote: String((manifest && manifest.personalNote) || ''),

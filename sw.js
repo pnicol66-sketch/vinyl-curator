@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'vinylcurator-20261113-123328';
+const CACHE = 'vinylcurator-20261115-212255';
 // ORT runtime + model (~15 MB) in their own cache that survives version bumps,
 // so an app update never re-downloads them.
 const MODELCACHE = 'vinylcurator-models-v1';
