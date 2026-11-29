@@ -2,7 +2,7 @@
 
 /* Build stamp — rewritten by bump-version.ps1 (and the pre-commit hook) so it
    always matches the service worker's cache name. Shown in Settings. */
-const APP_VERSION = '20261129-135102';
+const APP_VERSION = '20261129-160924';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -3860,14 +3860,20 @@ $('#btnChooseGo').onclick = async () => {
 // A one-off for albums uploaded before this build: every album on the phone
 // with a Drive folder takes the typed entries its folder holds wherever they
 // differ from the phone's, so corrections made in Drive since come back.
-// Photos stay as they are. It READS only - nothing in Drive is written - and
-// it reads only a folder that is the album's own. Every folder it could not
-// read is named.
+// Photos stay as they are, and a photo whose bytes are already Drive's (its
+// SHA-256 equal to Drive's) is recorded as settled, as an upload records one
+// it skips as equal - so a later re-upload can tell a photo changed on the
+// phone from one changed in Drive, where before it could only leave Drive's
+// copy. A photo that differs from Drive's is left unrecorded: which side
+// changed is not known. It READS only - nothing in Drive is written - and it
+// reads only a folder that is the album's own. Every folder it could not read
+// is named.
 // A typed entry the phone changed since its last upload is left as it is: the
 // record of what was sent (al.sent) is no longer the phone's copy, so the next
 // upload settles the two (a question when Drive changed too) - a refresh never
-// puts Drive's text over an edit not yet uploaded. held: the names left so.
-async function refreshAlbumFromDrive(al, held) {
+// puts Drive's text over an edit not yet uploaded. held: the names left so;
+// stats.photos: how many photos it recorded as already Drive's.
+async function refreshAlbumFromDrive(al, held, stats) {
   let f;
   try {
     f = await drive('https://www.googleapis.com/drive/v3/files/' + al.driveFolderId + '?fields=id,name,trashed,createdTime');
@@ -3904,7 +3910,19 @@ async function refreshAlbumFromDrive(al, held) {
     sent[name] = await settleText(al, { shotId: def.id }, t);
     took++;
   }
-  if (took || noted) {
+  // The photos the upload would send, hashed as the upload hashes them.
+  let photos = 0;
+  for (const it of await buildExportItems(al)) {
+    if (it.kind !== 'photo') continue;
+    const df = files[it.name];
+    if (!df || !df.sha256Checksum) continue;
+    const h = await sha256Hex(it.blob);
+    if (h !== df.sha256Checksum || sent[it.name] === h) continue;
+    sent[it.name] = h;
+    photos++;
+  }
+  if (stats) stats.photos = (stats.photos || 0) + photos;
+  if (took || noted || photos) {
     al.sent = sent;
     await dbPut('albums', al);
     if (curAlbum && curAlbum.id === al.id) curAlbum.sent = al.sent;
@@ -3925,7 +3943,7 @@ async function refreshAllFromDrive() {
     return toast(e.message, 4500);
   }
   let read = 0, took = 0;
-  const changed = [], unread = [], waiting = [], kept = [];
+  const changed = [], unread = [], waiting = [], kept = [], stats = { photos: 0 };
   for (let i = 0; i < albums.length; i++) {
     const al = albums[i];
     // An album whose upload is waiting on a question, or failed, is the
@@ -3938,7 +3956,7 @@ async function refreshAllFromDrive() {
     out.textContent = `Reading ${i + 1}/${albums.length}: ${al.artist} — ${al.title}`;
     try {
       const held = [];
-      const n = await refreshAlbumFromDrive(al, held);
+      const n = await refreshAlbumFromDrive(al, held, stats);
       read++;
       took += n;
       if (n) changed.push(`${al.artist} — ${al.title}: ${n}`);
@@ -3950,7 +3968,8 @@ async function refreshAllFromDrive() {
   btn.disabled = false;
   out.textContent =
     `Read ${read} of ${albums.length} album${albums.length === 1 ? '' : 's'}. ` +
-    `${took} typed entr${took === 1 ? 'y' : 'ies'} taken from Drive onto this phone; photos left as they are; nothing in Drive changed.` +
+    `${took} typed entr${took === 1 ? 'y' : 'ies'} taken from Drive onto this phone; photos left as they are, ` +
+    `${stats.photos} already the same as Drive's recorded; nothing in Drive changed.` +
     (changed.length ? '\n\nTaken:\n' + changed.join('\n') : '') +
     (kept.length ? '\n\nKept as typed on this phone (changed here since the last upload - the next upload settles them):\n' + kept.join('\n') : '') +
     (waiting.length ? `\n\nNot refreshed ${waiting.length}:\n` + waiting.join('\n') : '') +
