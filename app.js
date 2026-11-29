@@ -2,7 +2,7 @@
 
 /* Build stamp — rewritten by bump-version.ps1 (and the pre-commit hook) so it
    always matches the service worker's cache name. Shown in Settings. */
-const APP_VERSION = '20261115-212255';
+const APP_VERSION = '20261129-135102';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -4063,26 +4063,51 @@ async function resolveRootFolder(name) {
  *
  * Best-effort by design: a refusal or a failure must never cost the client
  * their upload, so this reports and returns rather than throwing.
+ *
+ * The curator's own folder is never shared from here, with anyone. It may hold
+ * the collection sheet and the documents kept beside it, which this app can
+ * never see (drive.file shows it only its own files), so whether the folder is
+ * the curator's is read from the one thing it can see: the folder's owner, in
+ * the permissions it lists anyway.
  */
+function shareRefusal(perms, curator) {
+  const c = String(curator || '').trim().toLowerCase();
+  if (!c) return '';
+  const owner = (perms || []).find(p => p && p.role === 'owner');
+  if (!owner || String(owner.emailAddress || '').trim().toLowerCase() !== c) return '';
+  return 'This folder belongs to the curator, so the app never shares it — the collection sheet may be kept in it.';
+}
+function shareQuestion(folderName, email) {
+  return 'Share “' + folderName + '” with ' + email + '?\n\n' +
+    'Your album photos are saved into this folder in your own Google Drive. ' +
+    'Sharing it read-only lets the archive collect them automatically — ' +
+    'otherwise they stay where only you can see them.\n\n' +
+    'Everything kept in this folder becomes readable by ' + email + ', so keep any ' +
+    'spreadsheet or document you would not want seen out of it. You stay the owner, ' +
+    'nothing outside this folder is shared, and you can stop sharing at any time ' +
+    'from Drive itself.';
+}
 async function shareFolder(folderId, folderName, st) {
   const email = cred('shareWith');
   if (!email) return;
   const seen = (await dbGet('kv', 'sharedFolders')) || {};
-  if (seen[folderId]) return;          // already handled, or already declined
+  if (seen[folderId]) return;          // already handled, declined or refused
   try {
     if (st) st.textContent = 'Checking folder sharing…';
     const perms = await drive('https://www.googleapis.com/drive/v3/files/' + folderId +
-      '/permissions?fields=permissions(emailAddress)');
-    const already = (perms.permissions || [])
+      '/permissions?fields=permissions(emailAddress,role)');
+    const list = perms.permissions || [];
+    const already = list
       .some(p => String(p.emailAddress || '').toLowerCase() === email.toLowerCase());
     if (!already) {
-      const ok = confirm(
-        'Share “' + folderName + '” with ' + email + '?\n\n' +
-        'Your album photos are saved into this folder in your own Google Drive. ' +
-        'Sharing it read-only lets the archive collect them automatically — ' +
-        'otherwise they stay where only you can see them.\n\n' +
-        'You stay the owner. Nothing else in your Drive is shared, and you can ' +
-        'stop sharing at any time from Drive itself.');
+      const refused = shareRefusal(list, BUILTIN.shareWith);
+      if (refused) {
+        seen[folderId] = 'refused';
+        await dbPut('kv', seen, 'sharedFolders');
+        toast(refused, 6000);
+        return;
+      }
+      const ok = confirm(shareQuestion(folderName, email));
       if (!ok) {
         seen[folderId] = 'declined';
         await dbPut('kv', seen, 'sharedFolders');
@@ -4762,16 +4787,48 @@ function renderFolderList() {
     list.appendChild(row);
   }
 }
+// A change of the Client ID the app signs in with is asked first, never made in
+// silence. Google lets an app open only the Drive files and folders it made, or
+// was handed, under the SAME Client ID, so a change - a cleared box included,
+// which falls back to the built-in one - hides every album uploaded and every
+// folder linked under the old one. Nothing uploaded and nothing linked, nothing
+// to lose, so nothing is asked.
+function clientIdFrom(box) { return String(box || BUILTIN.clientId || '').trim(); }
+function clientIdChangeText(albums, links) {
+  const lost = [];
+  if (albums) lost.push(albums + (albums === 1 ? ' album uploaded from this phone was' : ' albums uploaded from this phone were') + ' saved under the current one');
+  if (links) lost.push(links + (links === 1 ? ' Drive folder was' : ' Drive folders were') + ' linked under it');
+  return 'Change the Google Client ID this app signs in with?\n\n' +
+    lost.join(', and ') + '. Google lets an app open only the Drive files it made under the same Client ID, ' +
+    'so after the change this app can no longer open, update or bring them back. They stay in your Drive, ' +
+    'but uploading them again would make second copies.\n\n' +
+    'OK = change it.\nCancel = keep the current one.';
+}
+// true when the change may be made: the Client ID the app would use is the one
+// it uses now, nothing has been uploaded or linked, or the collector said OK.
+async function clientIdChangeOk(box) {
+  if (clientIdFrom(box) === cred('clientId')) return true;
+  const albums = (await dbAll('albums')).filter(a => a && (a.driveFolderId || a.uploaded)).length;
+  const links = Object.keys(settings.driveFolderIds || {}).length;
+  return !(albums || links) || confirm(clientIdChangeText(albums, links));
+}
 // The picker needs live credentials and the owner may have only just typed
-// them, so take them off the form - and keep them - before opening it.
+// them, so take them off the form - and keep them - before opening it. False
+// when the collector kept the old Client ID; the box shows it again.
 async function syncCredsFromForm() {
+  const box = $('#inClientId').value.trim();
+  if (!(await clientIdChangeOk(box))) {
+    $('#inClientId').value = settings.clientId;
+    return false;
+  }
   const was = [settings.clientId, settings.apiKey, settings.projectNumber].join('|');
-  settings.clientId = $('#inClientId').value.trim();
+  settings.clientId = box;
   settings.apiKey = $('#inApiKey').value.trim();
   settings.projectNumber = $('#inProjectNumber').value.trim();
-  if ([settings.clientId, settings.apiKey, settings.projectNumber].join('|') === was) return;
+  if ([settings.clientId, settings.apiKey, settings.projectNumber].join('|') === was) return true;
   tokenInfo = { token: null, exp: 0 };   // a different client id invalidates the old token
   await saveSettings();
+  return true;
 }
 async function linkFolder(f) {
   if (editFolderIds[f]) {
@@ -4783,7 +4840,7 @@ async function linkFolder(f) {
     return;
   }
   try {
-    await syncCredsFromForm();
+    if (!(await syncCredsFromForm())) return toast('Client ID kept — the folder was not linked', 4000);
     const picked = await pickFolder();
     if (!picked) return;
     // Take the folder's real Drive name so the list and Drive agree, and so the
@@ -4835,7 +4892,12 @@ function openSettings() {
   show('scr-settings', { title: 'Settings', back: goHome });
 }
 $('#btnSaveSettings').onclick = async () => {
-  settings.clientId = $('#inClientId').value.trim();
+  const box = $('#inClientId').value.trim();
+  const idWas = cred('clientId');
+  const idKept = !(await clientIdChangeOk(box));
+  if (idKept) $('#inClientId').value = settings.clientId;
+  else settings.clientId = box;
+  if (cred('clientId') !== idWas) tokenInfo = { token: null, exp: 0 };   // a different client id invalidates the old token
   settings.apiKey = $('#inApiKey').value.trim();
   settings.autoCrop = $('#inAutoCrop').checked;
   settings.autoLevel = $('#inAutoLevel').checked;
@@ -4856,7 +4918,7 @@ $('#btnSaveSettings').onclick = async () => {
   settings.maxOut = Number($('#inMaxOut').value) || 2400;
   settings.quality = Number($('#inQuality').value) || 0.92;
   await saveSettings();
-  toast('Settings saved');
+  toast(idKept ? 'Settings saved — the Client ID kept' : 'Settings saved');
   goHome();
 };
 $('#btnWipe').onclick = async () => {

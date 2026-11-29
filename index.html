@@ -671,7 +671,7 @@ h2.sect { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-
 
   <label class="field" for="inShareWith">Share uploads with <span class="lbl-opt">— email address</span></label>
   <input type="email" id="inShareWith" autocomplete="off" inputmode="email" placeholder="nobody — uploads stay private">
-  <p class="hint">The first upload into a folder offers to share <b>that folder only</b>, read-only, with this address, so the archive can collect your photos without you arranging anything in Drive. You stay the owner and can stop sharing at any time from Drive. Leave it empty and nothing is ever shared.</p>
+  <p class="hint">The first upload into a folder offers to share <b>that folder only</b>, read-only, with this address, so the archive can collect your photos without you arranging anything in Drive. Everything kept in that folder becomes readable by the address, so keep spreadsheets and documents you would not want seen out of it. You stay the owner and can stop sharing at any time from Drive. Leave it empty to use the address shown in the box, if this copy of the app has one built in; with neither, nothing is shared.</p>
 
   <details style="margin-top:16px">
     <summary>Advanced: use your own Google project</summary>
@@ -687,6 +687,7 @@ h2.sect { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-
     </ol>
     <label class="field" for="inClientId">OAuth Client ID</label>
     <input type="text" id="inClientId" autocomplete="off" placeholder="xxxxxxxx.apps.googleusercontent.com">
+    <p class="hint">Set it before your first upload and leave it. Google lets the app open only the Drive files it made under the same Client ID, so changing or clearing it later hides everything uploaded before; the app asks first.</p>
     <label class="field" for="inApiKey">API key <span class="lbl-opt">— only for “Link…”</span></label>
     <input type="text" id="inApiKey" autocomplete="off" placeholder="AIza…">
     <label class="field" for="inProjectNumber">Cloud project number <span class="lbl-opt">— only for “Link…”</span></label>
