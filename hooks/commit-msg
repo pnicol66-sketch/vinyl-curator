@@ -1,0 +1,14 @@
+#!/bin/sh
+# Vinyl Curator - the commit message is checked by the same file as the staged
+# lines (see hooks/pre-commit). Install once per clone with:
+#   git config core.hooksPath hooks
+
+top=$(git rev-parse --show-toplevel) || exit 1
+checker="$top/../vinyl-curator-script/tools/scan-public-diff.py"
+if [ ! -f "$checker" ]; then
+  echo "commit-msg: $checker is not beside this clone - clone vinyl-curator-script beside it, then commit again" >&2
+  exit 1
+fi
+python "$checker" --message "$1" || exit 1
+
+exit 0

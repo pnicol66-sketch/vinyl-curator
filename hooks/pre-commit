@@ -1,14 +1,27 @@
 #!/bin/sh
-# Vinyl Curator — auto-stamp the build version.
+# Vinyl Curator - runs before every commit.
 #
-# Hooks don't travel with a clone, so this is the master copy. Install it with:
-#   cp hooks/pre-commit .git/hooks/pre-commit
+# Hooks don't travel with a clone, so these are the master copies. Install them
+# once per clone with:
+#   git config core.hooksPath hooks
 #
-# Whenever shipped app code is committed, re-stamp sw.js's cache name (and
-# app.js's APP_VERSION to match) so installed phones are told there's an update.
-# Forgetting that bump by hand was how phones ended up a version behind.
+# 1. The staged lines are checked by tools/scan-public-diff.py in the private
+#    repo beside this one (vinyl-curator-script). What it looks for lives there,
+#    never here. With no private repo beside this clone, nothing is committed.
+# 2. Whenever shipped app code is committed, re-stamp sw.js's cache name (and
+#    app.js's APP_VERSION to match) so installed phones are told there's an
+#    update. Forgetting that bump by hand was how phones ended up a version behind.
 
-changed=$(git diff --cached --name-only)
+top=$(git rev-parse --show-toplevel) || exit 1
+changed=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$changed" ] || exit 0
+
+checker="$top/../vinyl-curator-script/tools/scan-public-diff.py"
+if [ ! -f "$checker" ]; then
+  echo "pre-commit: $checker is not beside this clone - clone vinyl-curator-script beside it, then commit again" >&2
+  exit 1
+fi
+python "$checker" --staged "$top" --name vinyl-curator || exit 1
 
 case "$changed" in
   *index.html*|*app.js*|*check.js*|*detect.js*)
