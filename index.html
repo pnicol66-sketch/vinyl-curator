@@ -387,6 +387,8 @@ h2.sect { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-
 </section>
 
 <section id="scr-new">
+  <button id="btnFromList" class="secondary hidden">📋 From my collection list</button>
+  <p id="listPickNote" class="hint hidden"></p>
   <label class="field" for="inArtist">Label artist name</label>
   <input type="text" id="inArtist" autocomplete="off" placeholder="e.g. Fleetwood Mac">
   <button id="btnArtistVoice" class="secondary hidden" data-idle="🎤 Dictate" style="margin-top:8px">🎤 Dictate</button>
@@ -401,6 +403,12 @@ h2.sect { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-
   </div>
   <div style="height:22px"></div>
   <button id="btnCreate" class="primary">Start shooting</button>
+</section>
+
+<section id="scr-list">
+  <input type="search" id="inListSearch" autocomplete="off" placeholder="Search artist, title or number">
+  <div id="listStage" class="hint"></div>
+  <div id="listResults"></div>
 </section>
 
 <section id="scr-album">

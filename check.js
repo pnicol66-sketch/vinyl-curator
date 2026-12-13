@@ -621,3 +621,125 @@ $('#btnCheckStart').onclick = () => openCheck(null);
 
 // A full check left running when the app was closed carries on from here.
 setTimeout(() => { if (checkReady()) pumpChecks(); }, 1500);
+
+/* ---------- a new album from the collection list (OI-319) ---------- */
+// listpick-section-from
+/* The owner's collection list (a "List:" tab in the sheet) already holds the matrix text of many records not yet
+ * photographed. New Album offers those lines: the sheet's check address answers with the lines that carry matrix text
+ * and are not yet in the sheet (the sheet's owner alone), the collector searches and picks ONE, and the album starts
+ * with its artist, title, disc count and each side's runout text - to be checked against the record before it is
+ * uploaded. Nothing else comes from the list: the album is identified at import from its own photographs. */
+let listEntries = null;   // the sheet's answer, kept while the app is open
+let listPick = null;      // the entry chosen for the New Album being made
+
+function listFold(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+// Pure: the entries every search word is found in (artist, title, label, number), in list order.
+function listMatch(entries, q) {
+  const words = listFold(q).split(' ').filter(Boolean);
+  return (entries || []).filter(e => {
+    const hay = ' ' + listFold([e.artist, e.title, e.label, e.number].join(' ')) + ' ';
+    return words.every(w => hay.indexOf(w) >= 0);
+  });
+}
+// Pure: what a picked entry puts on the phone - the album's names and discs, and each side's runout text.
+function listAlbumParts(e) {
+  const discs = Number(e.discs) === 2 ? 2 : 1;
+  const sides = [];
+  for (let s = 1; s <= discs * 2; s++) {
+    const t = String((e.sides || {})[s] || '').trim();
+    if (t) sides.push({ shotId: `s${s}matrix`, text: t });
+  }
+  return { artist: String(e.artist || '').trim(), title: String(e.title || '').trim(), discs, sides };
+}
+function listPickClear() {
+  listPick = null;
+  const n = $('#listPickNote');
+  if (n) { n.textContent = ''; n.classList.add('hidden'); }
+}
+function listShowNew() {
+  show('scr-new', { title: 'New Album', back: () => { listPickClear(); goHome(); } });
+}
+async function listFetch() {
+  const r = await fetch(checkUrl(), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ op: 'listEntries', token: checkTok.token }) });
+  let j = null;
+  try { j = JSON.parse(await r.text()); } catch (e) { j = null; }
+  if (!j) throw new Error('The sheet’s answer did not arrive - try again');
+  if (!j.ok) throw new Error(j.error || 'The sheet refused the request');
+  return j;
+}
+// Must start from a tap: the sign-in window opens only on a user gesture.
+async function openListPicker() {
+  if (!checkReady()) return toast('Set the check address in Settings first');
+  if (!checkTokenFresh()) {
+    try { await requestCheckToken(); } catch (e) { return toast('Sign-in: ' + e.message, 4000); }
+  }
+  show('scr-list', { title: 'From my collection list', back: listShowNew });
+  $('#inListSearch').value = '';
+  $('#listResults').innerHTML = '';
+  if (!listEntries) {
+    $('#listStage').textContent = 'Fetching your collection list…';
+    try {
+      listEntries = (await listFetch()).entries || [];
+    } catch (e) {
+      $('#listStage').textContent = 'Could not fetch the list: ' + e.message;
+      return;
+    }
+  }
+  await renderListResults();
+}
+async function renderListResults() {
+  const started = {};
+  try { (await dbAll('albums')).forEach(a => { if (a.fromList) started[a.fromList] = true; }); } catch (e) {}
+  const all = listEntries || [];
+  const hits = listMatch(all, $('#inListSearch').value);
+  const shown = hits.slice(0, 60);
+  $('#listStage').textContent = !all.length
+    ? 'No lines with matrix text are waiting on your list.'
+    : `${hits.length} of ${all.length} lines with matrix text` + (hits.length > shown.length ? ` - showing ${shown.length}, search to narrow` : '');
+  const list = $('#listResults');
+  list.innerHTML = '';
+  for (const e of shown) {
+    const row = document.createElement('div');
+    row.className = 'albumcard';
+    const nSides = Object.keys(e.sides || {}).length;
+    const meta = [e.label, e.number].filter(Boolean).join(' ') + ` · matrix on ${nSides} side${nSides === 1 ? '' : 's'}` +
+      (e.maybe ? ' · may already be in the sheet' : '') + (started[e.key] ? ' · started on this phone' : '');
+    row.innerHTML = `<button class="al-open"><div class="al-art">${esc(e.artist)}</div>` +
+      `<div class="al-title">${esc(e.title)}</div><div class="al-meta">${esc(meta)}</div></button>`;
+    row.querySelector('.al-open').onclick = () => listChoose(e);
+    list.appendChild(row);
+  }
+}
+function listChoose(e) {
+  const p = listAlbumParts(e);
+  listPick = e;
+  $('#inArtist').value = p.artist;
+  $('#inTitle').value = p.title;
+  $('#inDiscs1').checked = p.discs === 1;
+  $('#inDiscs2').checked = p.discs === 2;
+  const n = $('#listPickNote');
+  n.textContent = `From your list: the runout text for side${p.sides.length === 1 ? '' : 's'} ` +
+    p.sides.map(s => s.shotId.replace(/^s(\d+)matrix$/, '$1')).join(', ') +
+    ' goes in when you start. Check each against the record before you upload.';
+  n.classList.remove('hidden');
+  listShowNew();
+}
+// Called by Start shooting once the album is saved: each side's runout text as typed text, never over an entry.
+async function listApply(al) {
+  if (!listPick) return 0;
+  const p = listAlbumParts(listPick);
+  let n = 0;
+  for (const s of p.sides) {
+    if (Number(s.shotId.replace(/\D/g, '')) > (al.discs || 1) * 2) continue;
+    if (await dbGet('shots', [al.id, s.shotId])) continue;
+    await dbPut('shots', { albumId: al.id, shotId: s.shotId, status: 'text', text: s.text, when: Date.now() });
+    n++;
+  }
+  listPickClear();
+  return n;
+}
+$('#btnFromList').onclick = openListPicker;
+$('#inListSearch').oninput = () => { renderListResults(); };
+// listpick-section-to

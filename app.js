@@ -2,7 +2,7 @@
 
 /* Build stamp — rewritten by bump-version.ps1 (and the pre-commit hook) so it
    always matches the service worker's cache name. Shown in Settings. */
-const APP_VERSION = '20261129-160924';
+const APP_VERSION = '20261213-233844';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -324,6 +324,9 @@ $('#btnNew').onclick = () => {
   $('#inDiscs1').checked = true;
   $('#btnArtistVoice').classList.toggle('hidden', !SpeechRec);
   $('#btnTitleVoice').classList.toggle('hidden', !SpeechRec);
+  // the collection list (OI-319, check.js): offered where the sheet's check address is set
+  if (typeof listPickClear === 'function') listPickClear();
+  $('#btnFromList').classList.toggle('hidden', !(typeof checkReady === 'function' && checkReady()));
   show('scr-new', { title: 'New Album', back: goHome });
 };
 $('#btnCreate').onclick = async () => {
@@ -339,7 +342,10 @@ $('#btnCreate').onclick = async () => {
     created: Date.now(),
   };
   if (box) al.box = true;   // a box set starts with LP 1; "Add another LP" adds the rest
+  const pick = typeof listPick !== 'undefined' ? listPick : null;
+  if (pick) al.fromList = pick.key;   // the list line it came from, so the picker can say "started"
   await dbPut('albums', al);
+  if (pick) await listApply(al);
   openAlbum(al.id);
 };
 
