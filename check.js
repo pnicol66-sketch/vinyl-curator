@@ -622,7 +622,7 @@ $('#btnCheckStart').onclick = () => openCheck(null);
 // A full check left running when the app was closed carries on from here.
 setTimeout(() => { if (checkReady()) pumpChecks(); }, 1500);
 
-/* ---------- a new album from the collection list (OI-319) ---------- */
+/* ---------- a new album from the collection list (OI-321) ---------- */
 // listpick-section-from
 /* The owner's collection list (a "List:" tab in the sheet) already holds the matrix text of many records not yet
  * photographed. New Album offers those lines: the sheet's check address answers with the lines that carry matrix text

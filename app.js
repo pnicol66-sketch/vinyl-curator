@@ -2,7 +2,7 @@
 
 /* Build stamp — rewritten by bump-version.ps1 (and the pre-commit hook) so it
    always matches the service worker's cache name. Shown in Settings. */
-const APP_VERSION = '20261213-233844';
+const APP_VERSION = '20261214-025842';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -324,7 +324,7 @@ $('#btnNew').onclick = () => {
   $('#inDiscs1').checked = true;
   $('#btnArtistVoice').classList.toggle('hidden', !SpeechRec);
   $('#btnTitleVoice').classList.toggle('hidden', !SpeechRec);
-  // the collection list (OI-319, check.js): offered where the sheet's check address is set
+  // the collection list (OI-321, check.js): offered where the sheet's check address is set
   if (typeof listPickClear === 'function') listPickClear();
   $('#btnFromList').classList.toggle('hidden', !(typeof checkReady === 'function' && checkReady()));
   show('scr-new', { title: 'New Album', back: goHome });
